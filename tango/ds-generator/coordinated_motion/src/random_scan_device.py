@@ -171,7 +171,7 @@ class RandomScanDevice(Device):
         then to MOVING while performing the motion, and finally to ON on completion.
         If a motor reaches FAULT state at any time the device will go to FAULT.
         """
-        if self.state() == DevState.FAULT:
+        if self.get_state() == DevState.FAULT:
             self.error_stream("Cannot start: device in FAULT state")
             raise Exception("Device is in FAULT state. Reset before starting.")
 
@@ -187,7 +187,7 @@ class RandomScanDevice(Device):
         """
         Reset device state from FAULT to ON.
         """
-        if self.state() == DevState.FAULT:
+        if self.get_state() == DevState.FAULT:
             self.set_state(DevState.ON)
             self.set_status("Reset to ON")
             self.info_stream("Device reset to ON")
@@ -243,7 +243,7 @@ class RandomScanDevice(Device):
             dp_y = DeviceProxy(self.motor_y)
 
             for idx, (x, y) in enumerate(route):
-                if self.state() == DevState.FAULT:
+                if self.get_state() == DevState.FAULT:
                     self.error_stream("Scan aborted due to device FAULT")
                     return
 

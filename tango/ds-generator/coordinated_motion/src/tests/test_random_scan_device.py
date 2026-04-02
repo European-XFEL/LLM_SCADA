@@ -141,8 +141,10 @@ def _read_attr(proxy, name):
 
 def test_scan_device():
     devices_info = [
-        {"class": SimulatedMotor, "devices": [{"name": "test/motor/x"}]},
-        {"class": SimulatedMotor, "devices": [{"name": "test/motor/y"}]},
+        {
+            "class": SimulatedMotor,
+            "devices": [{"name": "test/motor/x"}, {"name": "test/motor/y"}],
+        },
         {"class": RandomScanDevice, "devices": [{"name": "test/scan/device"}]},
     ]
 
@@ -150,6 +152,10 @@ def test_scan_device():
         motor_x = context.get_device("test/motor/x")
         motor_y = context.get_device("test/motor/y")
         scan = context.get_device("test/scan/device")
+        start_pos = (
+            float(motor_x.read_attribute("position").value),
+            float(motor_y.read_attribute("position").value),
+        )
 
         # Configure a small scan for a quick test
         scan.pointCount = 5
@@ -172,12 +178,6 @@ def test_scan_device():
         # Read generated points, startPosition and route
         points = _read_attr(scan, "points")
         route = _read_attr(scan, "route")
-        start_pos_arr = _read_attr(scan, "startPosition")
-        # startPosition may be 1x2 array or flattened
-        if start_pos_arr.size == 0:
-            start_pos = (0.0, 0.0)
-        else:
-            start_pos = (float(start_pos_arr.flat[0]), float(start_pos_arr.flat[1]))
 
         assert points.shape[0] == 5
         assert route.shape[0] == 5
