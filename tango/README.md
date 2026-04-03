@@ -155,6 +155,23 @@ are generally tested like this:
 
 ### Tango
 
+#### Scenario 1
+
+The device server required a few small targeted fixes: update_interval was corrected to a device_property, and the device now explicitly sets its state to ON during initialization.
+
+The tests only needed an import-path correction, replacing device_server with process_monitor_device so the ProcessMonitor class is loaded from the actual implementation module.
+
+Commits eb078f9 vs 8576a6a
+
+- **Model used**: OpenAI 5-mini
+- **Add. Iterations**: 0
+- **Chat log**: tango/ds-generator/monitioring/Chat History_Monitoring.pdf
+- **Lines added to get running (device)**: 3
+- **Lines removed to get running (device)**: 2
+- **Lines added to get running (tests)**: 1
+- **Lines removed to get running (tests)**: 1
+
+
 #### Scenario 2
 
 The test required minor fixes: grouping both simulated motors under a single devices_info class entry, and adding a small compatibility shim for state() in the test context.
