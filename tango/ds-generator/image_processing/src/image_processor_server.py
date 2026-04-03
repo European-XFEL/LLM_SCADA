@@ -2,7 +2,7 @@
 import numpy as np
 from typing import Optional, Tuple
 
-from tango import AttrWriteType
+from tango import AttrWriteType, DevState
 from tango import DeviceProxy
 from tango.server import Device, attribute, command, device_property
 
@@ -95,12 +95,13 @@ class ImageProcessor(Device):
 
     def init_device(self):
         super().init_device()
+        # set a proper tango DevState
         self.set_state(self._default_state())
         self.info_stream("ImageProcessor initialized, source_device=%s source_attribute=%s dest_device=%s dest_attribute=%s"
                          % (self.source_device, self.source_attribute, self.dest_device, self.dest_attribute))
 
     def _default_state(self):
-        return "ON"
+        return DevState.ON
 
     def _fetch_source_image(self) -> np.ndarray:
         if not self.source_device:
@@ -138,7 +139,6 @@ class ImageProcessor(Device):
         if self.dest_device and self.dest_attribute:
             try:
                 proxy = DeviceProxy(self.dest_device)
-                # when writing image attribute via DeviceProxy.write_attribute, pass a tuple (array,)
                 proxy.write_attribute(self.dest_attribute, processed)
             except Exception:
                 self.error_stream("Failed to write processed image to destination device %s attribute %s"
@@ -152,24 +152,23 @@ class ImageProcessor(Device):
         return processed
 
     def get_com_x(self):
-        # ensure computed once
-        if self._last_processed is None:
-            self.read_processed_image()
+        # Recompute on every read to avoid stale cached values
+        self.read_processed_image()
         return self._last_com_x
 
     def get_com_y(self):
-        if self._last_processed is None:
-            self.read_processed_image()
+        # Recompute on every read to avoid stale cached values
+        self.read_processed_image()
         return self._last_com_y
 
     def get_std_x(self):
-        if self._last_processed is None:
-            self.read_processed_image()
+        # Recompute on every read to avoid stale cached values
+        self.read_processed_image()
         return self._last_std_x
 
     def get_std_y(self):
-        if self._last_processed is None:
-            self.read_processed_image()
+        # Recompute on every read to avoid stale cached values
+        self.read_processed_image()
         return self._last_std_y
 
     @command(dtype_in=str)

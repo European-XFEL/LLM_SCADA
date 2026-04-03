@@ -90,32 +90,44 @@ def test_image_processor_center_of_mass_and_crosshair():
     devices_info = [
         {
             "class": GaussianSource,
-            "devices": [{"name": gauss_name}],
-            "properties": {
-                "shape_x": shape_x,
-                "shape_y": shape_y,
-                "x0": x0,
-                "y0": y0,
-                "sigma_x": sigma_x,
-                "sigma_y": sigma_y,
-                "amplitude": 150.0,
-                "noise_level": 5.0,
-                "seed": 42,
-            },
+            "devices": [
+                {
+                    "name": gauss_name,
+                    "properties": {
+                        "shape_x": shape_x,
+                        "shape_y": shape_y,
+                        "x0": x0,
+                        "y0": y0,
+                        "sigma_x": sigma_x,
+                        "sigma_y": sigma_y,
+                        "amplitude": 150.0,
+                        "noise_level": 5.0,
+                        "seed": 42,
+                    },
+                }
+            ],
         },
         {
             "class": ImageProcessor,
-            "devices": [{"name": proc_name}],
-            "properties": {
-                "source_device": gauss_name,
-                "source_attribute": "image",
-                "dest_device": recv_name,
-                "dest_attribute": "image_in",
-            },
+            "devices": [
+                {
+                    "name": proc_name,
+                    "properties": {
+                        "source_device": gauss_name,
+                        "source_attribute": "image",
+                        "dest_device": recv_name,
+                        "dest_attribute": "image_in",
+                    },
+                }
+            ],
         },
         {
             "class": Receiver,
-            "devices": [{"name": recv_name}],
+            "devices": [
+                {
+                    "name": recv_name,
+                }
+            ],
         },
     ]
 
@@ -129,7 +141,7 @@ def test_image_processor_center_of_mass_and_crosshair():
         processed_img = np.asarray(processed_att.value, dtype=np.uint8)
         assert processed_img.shape == (shape_y, shape_x)
 
-        # Read center of mass and std attributes
+        # Read center of mass and std attributes (which force recomputation on every read)
         com_x = float(proc.read_attribute("com_x").value)
         com_y = float(proc.read_attribute("com_y").value)
         std_x = float(proc.read_attribute("std_x").value)
