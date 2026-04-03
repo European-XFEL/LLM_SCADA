@@ -2,7 +2,7 @@ import pytest
 from tango.test_context import MultiDeviceTestContext
 from tango import AttrQuality
 
-from device_server import ProcessMonitor
+from process_monitor_device import ProcessMonitor
 import time
 
 

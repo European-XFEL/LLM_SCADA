@@ -3,7 +3,7 @@ import os
 
 import psutil
 
-from tango import AttrQuality, AttrWriteType
+from tango import AttrQuality, AttrWriteType, DevState
 from tango.server import Device, attribute, command
 from tango.server import device_property, class_property
 
@@ -23,7 +23,7 @@ class ProcessMonitor(Device):
 
     # Device- and class-level properties for configuration
     pid = device_property(dtype=int, doc="PID to monitor. If 0, monitor the current process.", default_value=0)
-    update_interval = class_property(dtype=float, default_value=1.0, doc="Minimum seconds between background updates")
+    update_interval = device_property(dtype=float, default_value=1.0, doc="Minimum seconds between background updates")
 
     # Attributes
     cpu_percent = attribute(dtype=float,
@@ -90,6 +90,7 @@ class ProcessMonitor(Device):
                 # ignore initialization errors
                 pass
 
+        self.set_state(DevState.ON)
         self.info_stream("ProcessMonitor initialized for pid=%d" % self._pid)
 
     def _ensure_proc(self):
