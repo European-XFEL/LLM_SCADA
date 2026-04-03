@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tango-process-monitor"
+version = "1.0.0"
+description = "Tango device server for monitoring CPU and memory usage of a process."
+readme = "README.md"
+requires-python = ">=3.8"
+dependencies = [
+  "pytango",
+  "psutil>=5.8",
+]
+
+[project.scripts]
+process-monitor-device = "process_monitor_device:ProcessMonitor.run_server"
+
+[tool.setuptools]
+py-modules = ["process_monitor_device"]
+
+[tool.setuptools.package-dir]
+"" = "src"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["src/tests"]

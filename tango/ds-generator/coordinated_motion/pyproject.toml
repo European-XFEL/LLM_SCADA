@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tango-random-scan-device"
+version = "1.0.0"
+description = "Tango device server for random coordinated motion scanning."
+readme = "README.md"
+requires-python = ">=3.8"
+dependencies = [
+  "pytango",
+  "numpy>=1.19",
+]
+
+[project.scripts]
+random-scan-device = "random_scan_device:RandomScanDevice.run_server"
+
+[tool.setuptools]
+py-modules = ["random_scan_device"]
+
+[tool.setuptools.package-dir]
+"" = "src"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["src/tests"]

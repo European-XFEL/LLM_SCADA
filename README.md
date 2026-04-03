@@ -222,3 +222,57 @@ Commits 09a4992 vs. 7783d77
 - **Lines added to get running (tests)**: 18
 - **Lines removed to get running (tests)**: 5
 - **Test coverage:** 98%
+
+
+## Results for DS-Generator @ S2Innovation
+
+### Tango
+
+#### Scenario 1
+
+The device server required a few small targeted fixes: update_interval was corrected to a device_property, and the device now explicitly sets its state to ON during initialization. 
+
+The tests only needed an import-path correction, replacing device_server with process_monitor_device so the ProcessMonitor class is loaded from the actual implementation module.
+
+Commits d03722d vs 1d071ae
+
+- **Model used**: OpenAI 5-mini
+- **Add. Iterations**: 0
+- **Chat log**: tango/ds-generator/monitioring/Chat History_Monitoring.pdf
+- **Lines added to get running (device)**: 3
+- **Lines removed to get running (device)**: 2
+- **Lines added to get running (tests)**: 1
+- **Lines removed to get running (tests)**: 1
+- **Test coverage:** 82%
+
+#### Scenario 2
+
+Device required a small correction: `state()` was changed to `get_state()` in three places.
+The test required minor fixes: grouping both simulated motors under a single devices_info class entry, and adding a small compatibility shim for state() in the test context.
+It was also updated to compute the start position directly from motor attributes before start(), instead of reading startPosition, which avoided an IMAGE-dimension mismatch during attribute read.
+
+Commits bd169b1 vs 338c379
+
+- **Model used**: OpenAI 5-mini
+- **Add. Iterations**: 0
+- **Chat log**: tango/ds-generator/coordinated_motion/Chat History_coordinated_motion.pdf
+- **Lines added to get running (device)**: 3
+- **Lines removed to get running (device)**: 3
+- **Lines added to get running (tests)**: 8
+- **Lines removed to get running (tests)**: 8
+- **Test coverage:** 71%
+
+### Scenario 3
+
+The device worked with a minor modification to the moment calculation. In the original implementation, the center of mass and standard deviations were computed directly from the raw image, which made the result too sensitive to background noise and caused the evaluated center to drift away from the actual Gaussian peak. The calculation was adjusted to estimate the image background from the median, suppress low-level noise, and compute the moments from the remaining signal only. This was enough to make the ImageProcessor behave robustly without changing the overall device structure or test logic.
+
+Commits 0d18670 vs 99919bc
+
+- **Model used**: OpenAI 5-mini
+- **Add. Iterations**: 0
+- **Chat log**: tango/ds-generator/image_processing/Chat History_ImageProcessor.pdf
+- **Lines added to get running (device)**: 9
+- **Lines removed to get running (device)**: 6
+- **Lines added to get running (tests)**: 0
+- **Lines removed to get running (tests)**: 0
+- **Test coverage:** 93%
