@@ -1,85 +1,101 @@
-import time
+from __future__ import annotations
+
 import math
 import random
+import time
+from itertools import permutations
 
 import pytest
 import tango
+from tango.server import Device, attribute, command
 from tango.test_context import MultiDeviceTestContext
 
-# import the module under test (assumes it's on PYTHONPATH or same folder)
-import random_scan_device as rsd
-from random_scan_device import compute_optimal_path
-
-
-# --- Simulated Motor device for tests ---
-from tango.server import Device, attribute, command
+from random_scan_device import RandomScanDevice, path_cost, solve_optimal_scan_route
 
 
 class SimulatedMotor(Device):
-    """
-    Motor simulator exposing:
-      - targetPosition attribute (read/write)
-      - move() command: sets state to MOVING, waits simulated travel time, sets state to ON
-    """
+    """A tiny motor simulator for Tango tests."""
 
     targetPosition = attribute(dtype=float)
+    position = attribute(dtype=float)
 
     def init_device(self):
-        Device.init_device(self)
-        self._pos = 0.0
-        self._target = 0.0
-        self._velocity = 1.0  # units per second
-        try:
-            self.set_state(tango.DevState.ON)
-        except Exception:
-            pass
-        self._move_lock = False
+        super().init_device()
+        self._target_position = 0.0
+        self._position = 0.0
+        self._velocity = 5.0
+        self._move_generation = 0
+        self.set_state(tango.DevState.ON)
+        self.set_status("READY")
 
     def read_targetPosition(self):
-        return float(self._target)
+        return self._target_position
 
     def write_targetPosition(self, value):
-        self._target = float(value)
+        self._target_position = float(value)
+
+    def read_position(self):
+        return self._position
+
+    def write_position(self, value):
+        self._position = float(value)
+        self._target_position = float(value)
 
     @command()
     def move(self):
-        # spawn worker thread to simulate motion asynchronously
-        if getattr(self, "_move_lock", False):
-            # already moving
-            return
+        self._move_generation += 1
+        generation = self._move_generation
 
-        def _do():
+        def worker():
             try:
-                self._move_lock = True
                 self.set_state(tango.DevState.MOVING)
-                dist = abs(self._target - self._pos)
-                # travel time proportional to distance / velocity, add small jitter
-                t = dist / max(1e-6, self._velocity)
-                # minimal sleep to simulate tiny moves
-                time.sleep(max(0.001, t))
-                self._pos = self._target
+                self.set_status("MOVING")
+                travel = abs(self._target_position - self._position) / max(self._velocity, 1e-9)
+                travel = max(travel, 0.01)
+                time.sleep(travel)
+                if generation != self._move_generation:
+                    return
+                self._position = self._target_position
                 self.set_state(tango.DevState.ON)
+                self.set_status("READY")
             except Exception:
-                try:
-                    self.set_state(tango.DevState.FAULT)
-                except Exception:
-                    pass
-            finally:
-                self._move_lock = False
+                self.set_state(tango.DevState.FAULT)
+                self.set_status("ERROR")
 
         import threading
 
-        thr = threading.Thread(target=_do, daemon=True)
-        thr.start()
+        threading.Thread(target=worker, daemon=True).start()
 
 
-# --- Tests ---
+def brute_force_optimal_cost(start, points):
+    return min(path_cost(start, perm) for perm in permutations(points))
 
 
 def test_scan_device_completes():
     devices_info = [
-        {"class": SimulatedMotor, "devices": [{"name": "test/motor/x"}, {"name": "test/motor/y"}]},
-        {"class": rsd.RandomScanDevice, "devices": [{"name": "test/scan/device"}]},
+        {
+            "class": SimulatedMotor,
+            "devices": [
+                {"name": "test/motor/x"},
+                {"name": "test/motor/y"},
+            ],
+        },
+        {
+            "class": RandomScanDevice,
+            "devices": [
+                {
+                    "name": "test/scan/device",
+                    "properties": {
+                        "motor_x_name": "test/motor/x",
+                        "motor_y_name": "test/motor/y",
+                        "x_min": "-2.0",
+                        "x_max": "2.0",
+                        "y_min": "-2.0",
+                        "y_max": "2.0",
+                    },
+                }
+            ],
+        },
     ]
 
     with MultiDeviceTestContext(devices_info=devices_info) as context:
@@ -87,53 +103,40 @@ def test_scan_device_completes():
         motor_y = context.get_device("test/motor/y")
         scan = context.get_device("test/scan/device")
 
-        # configure scan small and deterministic
-        scan.pointCount = 5
-        # start the scan
+        # Non-trivial current motor positions, so the route must start from here.
+        motor_x.position = 3.0
+        motor_y.position = -1.5
+
+        scan.pointCount = 6
         scan.start()
 
-        # Wait until scan is not in MOVING state (it will show MOVING while executing)
-        # allow up to a few seconds for the test
-        timeout = time.time() + 5.0
-        while scan.state() == tango.DevState.MOVING and time.time() < timeout:
+        deadline = time.time() + 10.0
+        while True:
+            state = scan.state()
+            if state in (tango.DevState.ON, tango.DevState.FAULT):
+                break
+            if time.time() >= deadline:
+                pytest.fail(f"scan did not finish, current state={state}")
             time.sleep(0.02)
 
-        # allow a small additional time for finalization
-        time.sleep(0.05)
-
-        # final device state should be ON (idle)
         assert scan.state() == tango.DevState.ON
+        assert motor_x.state() == tango.DevState.ON
+        assert motor_y.state() == tango.DevState.ON
 
 
-def test_optimal_path_improves_naive_order():
-    # Create a random point set
-    random.seed(0)
-    pts = [(random.uniform(-5, 5), random.uniform(-5, 5)) for _ in range(12)]
+def test_optimal_route_is_truly_optimal_for_small_deterministic_set():
+    start = (0.0, 0.0)
+    points = [
+        (2.0, 1.0),
+        (-1.0, 3.0),
+        (4.0, 0.0),
+        (1.0, -2.0),
+    ]
 
-    # naive order (as generated)
-    naive_order = list(range(len(pts)))
-    naive_len = rsd.path_length(pts, naive_order)
+    ordered, cost = solve_optimal_scan_route(start, points)
+    optimal_cost = brute_force_optimal_cost(start, points)
 
-    # compute optimized ordered point list
-    ordered = compute_optimal_path(pts)
-    # compute length of optimized order
-    # compute index order from returned ordered points
-    # build mapping: choose indices of points as matched
-    # Because points could repeat we use a simple matching with consumed set
-    rem = list(pts)
-    actual_order = []
-    for p in ordered:
-        # find index of first matching remaining point
-        for i, pr in enumerate(rem):
-            if abs(pr[0] - p[0]) < 1e-9 and abs(pr[1] - p[1]) < 1e-9:
-                actual_order.append(i)
-                rem[i] = None
-                break
-
-    # fallback if mapping is imperfect; alternatively compute length directly from ordered
-    optimized_len = 0.0
-    for i in range(len(ordered) - 1):
-        optimized_len += math.hypot(ordered[i][0] - ordered[i + 1][0], ordered[i][1] - ordered[i + 1][1])
-
-    # The optimized length should be no longer than a naive ordering.
-    assert optimized_len <= naive_len + 1e-9
+    assert len(ordered) == len(points)
+    assert sorted(ordered) == sorted(points)
+    assert cost == pytest.approx(optimal_cost)
+    assert path_cost(start, ordered) == pytest.approx(optimal_cost)

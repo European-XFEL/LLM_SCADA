@@ -49,3 +49,7 @@ def test_scan_device():
             time.sleep(0.05)
 
         assert scan.state() == DevState.ON```
+
+Corrective prompt:
+
+Please improve the implementation to better match the requirements and PyTango best practices. Make x/y scan limits configurable as Tango attributes or device properties, expose motor device names as configurable device properties instead of hard-coding them, and make the route calculation start from the current motor position rather than always from point index 0. Keep Tango-native states, but document the mapping clearly: treat `ON` as `{ACTIVE}` and `FAULT` as `{ERROR}`. Also strengthen the unit test for path quality so that it verifies true optimality for a small deterministic point set instead of only checking that the route is better than a naive order.

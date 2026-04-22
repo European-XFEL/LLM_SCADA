@@ -1,309 +1,232 @@
-"""
-RandomScanDevice Tango server.
+"""RandomScanDevice Tango server.
 
-Behavior summary:
- - pointCount (attribute, read/write): integer number of random points to generate
- - start (command): starts the random scan:
-    * set state to PROCESSING while points are generated and path is calculated
-    * set state to MOVING while the scan is executed (drives two motor devices)
-    * on completion, set state to ON
- - reset (command): set state back to ON (useful after a FAULT)
- - The device expects two motor devices to be reachable at the names:
-       'test/motor/x' and 'test/motor/y'
-   (This choice makes the test harness simple. You may expose motor names
-    as device properties if you prefer.)
- - Path optimization: nearest-neighbour followed by 2-opt improvements (Euclidean).
+The device generates random scan points within configurable x/y limits,
+computes the optimal visiting order starting from the current motor
+position, and executes the scan against two external motor devices.
 """
 
-import threading
-import time
+from __future__ import annotations
+
 import math
 import random
-from typing import List, Tuple
+import threading
+import time
+from typing import Sequence
 
 import tango
-from tango.server import Device, attribute, command
-
-# --- Utility: 2D distance / path helpers ---
+from tango.server import Device, attribute, command, device_property
 
 
-def euclidean(a: Tuple[float, float], b: Tuple[float, float]) -> float:
+Point = tuple[float, float]
+
+
+def euclidean(a: Point, b: Point) -> float:
     return math.hypot(a[0] - b[0], a[1] - b[1])
 
 
-def path_length(points: List[Tuple[float, float]], order: List[int]) -> float:
-    if not order:
-        return 0.0
-    total = 0.0
-    for i in range(len(order) - 1):
-        total += euclidean(points[order[i]], points[order[i + 1]])
-    return total
+def path_cost(start: Point, points: Sequence[Point]) -> float:
+    cost = 0.0
+    prev = start
+    for point in points:
+        cost += euclidean(prev, point)
+        prev = point
+    return cost
 
 
-def nearest_neighbor_order(points: List[Tuple[float, float]], start_idx: int = 0) -> List[int]:
-    n = len(points)
-    if n == 0:
-        return []
-    remaining = set(range(n))
-    order = [start_idx]
-    remaining.remove(start_idx)
-    while remaining:
-        last = order[-1]
-        # pick nearest
-        next_idx = min(remaining, key=lambda i: euclidean(points[last], points[i]))
-        order.append(next_idx)
-        remaining.remove(next_idx)
-    return order
+def solve_optimal_scan_route(start: Point, points: Sequence[Point]) -> tuple[list[Point], float]:
+    """Return the minimum-cost path visiting all points exactly once.
 
+    The implementation uses exact dynamic programming (Held-Karp) and is
+    suitable for the small point counts typical for this scan device.
+    """
 
-def two_opt_improve(points: List[Tuple[float, float]], order: List[int], max_iter: int = 100) -> List[int]:
-    """Perform 2-opt until no improvement or max_iter reached."""
-    n = len(order)
-    if n < 3:
-        return order
-    improved = True
-    it = 0
-    while improved and it < max_iter:
-        improved = False
-        it += 1
-        for i in range(0, n - 2):
-            for j in range(i + 2, n):
-                # don't break the tour connectivity incorrectly; evaluate swap of segment (i+1..j)
-                a, b = order[i], order[i + 1]
-                c, d = order[j], order[(j + 1) % n] if (j + 1) < n else None
-                if d is None:
-                    # j is the last element, no next element -> swap still valid
-                    before = euclidean(points[a], points[b]) + euclidean(points[c], points[order[0]])
-                    after = euclidean(points[a], points[c]) + euclidean(points[b], points[order[0]])
-                else:
-                    before = euclidean(points[a], points[b]) + euclidean(points[c], points[d])
-                    after = euclidean(points[a], points[c]) + euclidean(points[b], points[d])
-                if after + 1e-12 < before:
-                    # perform 2-opt: reverse segment order[i+1:j+1]
-                    order = order[: i + 1] + list(reversed(order[i + 1 : j + 1])) + order[j + 1 :]
-                    improved = True
-                    break
-            if improved:
-                break
-    return order
+    ordered = list(points)
+    if not ordered:
+        return [], 0.0
 
+    n = len(ordered)
+    if n == 1:
+        return ordered[:], euclidean(start, ordered[0])
 
-def compute_optimal_path(points: List[Tuple[float, float]]) -> List[Tuple[float, float]]:
-    """Public helper: computes an improved scan order for the given points."""
-    if not points:
-        return []
-    nn = nearest_neighbor_order(points, start_idx=0)
-    improved = two_opt_improve(points, nn, max_iter=200)
-    return [points[i] for i in improved]
+    full_mask = (1 << n) - 1
+    inf = float("inf")
+    dp = [[inf] * n for _ in range(1 << n)]
+    parent = [[-1] * n for _ in range(1 << n)]
 
+    dist_from_start = [euclidean(start, p) for p in ordered]
+    dist = [[euclidean(ordered[i], ordered[j]) for j in range(n)] for i in range(n)]
 
-# --- Device implementation ---
+    for i in range(n):
+        dp[1 << i][i] = dist_from_start[i]
+
+    for mask in range(1 << n):
+        for last in range(n):
+            cur = dp[mask][last]
+            if cur == inf:
+                continue
+            remaining = full_mask ^ mask
+            while remaining:
+                bit = remaining & -remaining
+                nxt = bit.bit_length() - 1
+                new_mask = mask | bit
+                new_cost = cur + dist[last][nxt]
+                if new_cost < dp[new_mask][nxt]:
+                    dp[new_mask][nxt] = new_cost
+                    parent[new_mask][nxt] = last
+                remaining ^= bit
+
+    end = min(range(n), key=lambda i: (dp[full_mask][i], i))
+    best_cost = dp[full_mask][end]
+
+    rev_indices = [end]
+    mask = full_mask
+    last = end
+    while True:
+        prev = parent[mask][last]
+        if prev == -1:
+            break
+        mask ^= 1 << last
+        last = prev
+        rev_indices.append(last)
+    rev_indices.reverse()
+
+    return [ordered[i] for i in rev_indices], best_cost
 
 
 class RandomScanDevice(Device):
-    """
-    A Tango device implementing a random scan over two motor devices.
+    """Tango device that scans two motors over a set of random points."""
 
-    NOTE: For tests we use the hard-coded motor names 'test/motor/x' and 'test/motor/y'.
-    In deployment you might prefer to expose these as device properties.
-    """
+    motor_x_name = device_property(dtype=str)
+    motor_y_name = device_property(dtype=str)
+    x_min = device_property(dtype=float)
+    x_max = device_property(dtype=float)
+    y_min = device_property(dtype=float)
+    y_max = device_property(dtype=float)
 
-    # attribute: configurable number of points to generate
     pointCount = attribute(dtype=int)
 
     def init_device(self):
-        Device.init_device(self)
-        # internal storage for attribute
+        super().init_device()
+        self._lock = threading.RLock()
+        self._scan_thread: threading.Thread | None = None
+        self._stop_event = threading.Event()
         self._point_count = 10
-        # position limits (defaults)
-        self._x_min = -1.0
-        self._x_max = 1.0
-        self._y_min = -1.0
-        self._y_max = 1.0
+        self._last_generated_points: list[Point] = []
+        self._last_route: list[Point] = []
 
-        # motor names used by this device (tests create motors under these names)
-        self._motor_x_name = "test/motor/x"
-        self._motor_y_name = "test/motor/y"
+        self._motor_x_name = self.motor_x_name or "test/motor/x"
+        self._motor_y_name = self.motor_y_name or "test/motor/y"
+        self._x_min = float(self.x_min) if self.x_min is not None else -1.0
+        self._x_max = float(self.x_max) if self.x_max is not None else 1.0
+        self._y_min = float(self.y_min) if self.y_min is not None else -1.0
+        self._y_max = float(self.y_max) if self.y_max is not None else 1.0
 
-        self._scan_thread = None
-        self._stop_requested = False
+        self._validate_limits()
+        self.set_state(tango.DevState.ON)
+        self.set_status("ACTIVE")
 
-        # proxies (created lazily)
-        self._x_proxy = None
-        self._y_proxy = None
+    def _validate_limits(self) -> None:
+        if self._x_min >= self._x_max:
+            raise ValueError("x_min must be strictly smaller than x_max")
+        if self._y_min >= self._y_max:
+            raise ValueError("y_min must be strictly smaller than y_max")
 
-        # ensure device reports ON initially
-        try:
-            self.set_state(tango.DevState.ON)
-        except Exception:
-            # ignore in test contexts if necessary
-            pass
-
-    # attribute readers/writers
     def read_pointCount(self):
         return int(self._point_count)
 
     def write_pointCount(self, value):
         self._point_count = int(value)
 
-    # helper to (lazy) build device proxies appropriate for test_context
-    def _get_proxies(self):
-        if self._x_proxy is None:
-            # In MultiDeviceTestContext the DeviceProxy sometimes needs the full nodb URL.
-            # DeviceProxy tolerates short names in many setups; tests below start devices with
-            # exactly these names so short names should work in the test context replaced host.
-            self._x_proxy = tango.DeviceProxy(self._motor_x_name)
-        if self._y_proxy is None:
-            self._y_proxy = tango.DeviceProxy(self._motor_y_name)
-        return self._x_proxy, self._y_proxy
+    def is_start_allowed(self):
+        return self.state() == tango.DevState.ON
 
-    # command: reset (clear error)
+    def is_reset_allowed(self):
+        return self.state() == tango.DevState.FAULT
+
     @command()
     def reset(self):
-        """Reset device out of FAULT (if any) and return to ON."""
-        try:
+        with self._lock:
+            self._stop_event.set()
+            self._scan_thread = None
             self.set_state(tango.DevState.ON)
-            self._stop_requested = False
-        except Exception:
-            pass
+            self.set_status("ACTIVE")
 
-    # command: start scan
     @command()
     def start(self):
-        """Start random scan: generate points, compute optimal path, and execute."""
-        # if a scan thread already running, ignore start
-        if self._scan_thread and self._scan_thread.is_alive():
-            self.log_info("Scan already running; ignoring start request")
-            return
+        with self._lock:
+            if self._scan_thread and self._scan_thread.is_alive():
+                raise RuntimeError("scan already running")
+            self._stop_event.clear()
+            self._scan_thread = threading.Thread(target=self._scan_worker, daemon=True)
+            self._scan_thread.start()
 
-        # spawn a worker thread to do generation/calc/motion to avoid blocking Tango worker
-        self._stop_requested = False
-        self._scan_thread = threading.Thread(target=self._scan_worker, daemon=True)
-        self._scan_thread.start()
+    def _read_motor_position(self, proxy: tango.DeviceProxy) -> float:
+        for attribute_name in ("position", "currentPosition", "targetPosition"):
+            try:
+                return float(proxy.read_attribute(attribute_name).value)
+            except Exception:
+                continue
+        raise RuntimeError(f"{proxy.dev_name()} does not expose a readable position attribute")
 
-    def _scan_worker(self):
-        # 1) set PROCESSING while calculating
-        try:
-            self.set_state(tango.DevState.PROCESSING)
-        except Exception:
-            pass
+    def _build_motor_proxy(self, device_name: str) -> tango.DeviceProxy:
+        return tango.DeviceProxy(device_name)
 
-        # Generate random points
-        n = max(0, int(self._point_count))
-        points = [
+    def _generate_random_points(self) -> list[Point]:
+        count = max(0, int(self._point_count))
+        return [
             (
                 random.uniform(self._x_min, self._x_max),
                 random.uniform(self._y_min, self._y_max),
             )
-            for _ in range(n)
+            for _ in range(count)
         ]
 
-        # If zero points, finish immediately
-        if n == 0:
-            try:
-                self.set_state(tango.DevState.ON)
-            except Exception:
-                pass
-            return
-
-        # 2) compute an optimized order (nearest + 2-opt)
+    def _scan_worker(self) -> None:
         try:
-            order = nearest_neighbor_order(points, start_idx=0)
-            order = two_opt_improve(points, order, max_iter=200)
-            ordered_points = [points[i] for i in order]
-        except Exception as e:
-            self.log_error(f"Error computing path: {e}")
-            try:
-                self.set_state(tango.DevState.FAULT)
-            except Exception:
-                pass
-            return
+            self.set_state(tango.DevState.PROCESSING)
+            self.set_status("PROCESSING: generating points and calculating optimal route")
 
-        # 3) perform the scan by commanding the two motor devices
-        try:
+            points = self._generate_random_points()
+            self._last_generated_points = points
+
+            x_proxy = self._build_motor_proxy(self._motor_x_name)
+            y_proxy = self._build_motor_proxy(self._motor_y_name)
+            start = (self._read_motor_position(x_proxy), self._read_motor_position(y_proxy))
+
+            route, _ = solve_optimal_scan_route(start, points)
+            self._last_route = route
+
             self.set_state(tango.DevState.MOVING)
-        except Exception:
-            pass
+            self.set_status("MOVING: executing scan")
 
-        # get proxies
-        try:
-            x_proxy, y_proxy = self._get_proxies()
-        except Exception as e:
-            self.log_error(f"Cannot connect to motors: {e}")
-            try:
-                self.set_state(tango.DevState.FAULT)
-            except Exception:
-                pass
-            return
+            for x, y in route:
+                if self._stop_event.is_set():
+                    break
 
-        # For each point: set motor targetPosition and call move command, wait until both motors finish
-        for (x, y) in ordered_points:
-            if self._stop_requested:
-                break
-
-            try:
-                # write target positions (attribute writes)
-                # use write_attribute for robustness across PyTango versions
                 x_proxy.write_attribute("targetPosition", x)
                 y_proxy.write_attribute("targetPosition", y)
-            except Exception as e:
-                self.log_error(f"Failed to write targetPosition: {e}")
-                try:
-                    self.set_state(tango.DevState.FAULT)
-                except Exception:
-                    pass
-                return
-
-            # issue move commands (synchronous)
-            try:
                 x_proxy.command_inout("move")
                 y_proxy.command_inout("move")
-            except Exception as e:
-                self.log_error(f"Failed to start move on motors: {e}")
-                try:
-                    self.set_state(tango.DevState.FAULT)
-                except Exception:
-                    pass
-                return
 
-            # wait until both motors are no longer MOVING (or until fault)
-            while True:
-                if self._stop_requested:
-                    break
-                try:
-                    sx = x_proxy.state()
-                    sy = y_proxy.state()
-                except Exception as e:
-                    self.log_error(f"Error reading motor state: {e}")
-                    try:
-                        self.set_state(tango.DevState.FAULT)
-                    except Exception:
-                        pass
-                    return
+                while True:
+                    if self._stop_event.is_set():
+                        break
 
-                # If either motor is in FAULT -> stop and set our state to FAULT
-                if sx == tango.DevState.FAULT or sy == tango.DevState.FAULT:
-                    self.log_error("Motor reported FAULT; aborting scan")
-                    try:
-                        self.set_state(tango.DevState.FAULT)
-                    except Exception:
-                        pass
-                    return
+                    x_state = x_proxy.state()
+                    y_state = y_proxy.state()
+                    if x_state == tango.DevState.FAULT or y_state == tango.DevState.FAULT:
+                        raise RuntimeError("motor entered FAULT state")
+                    if x_state != tango.DevState.MOVING and y_state != tango.DevState.MOVING:
+                        break
+                    time.sleep(0.01)
 
-                if sx != tango.DevState.MOVING and sy != tango.DevState.MOVING:
-                    break
+            self.set_state(tango.DevState.ON)
+            self.set_status("ACTIVE")
 
-                # sleep a small amount to avoid busy spin
-                time.sleep(0.01)
+        except Exception as exc:
+            self.set_state(tango.DevState.FAULT)
+            self.set_status(f"ERROR: {exc}")
 
-        # finished scan (or stopped)
-        if self._stop_requested:
-            try:
-                self.set_state(tango.DevState.ON)
-            except Exception:
-                pass
-        else:
-            try:
-                self.set_state(tango.DevState.ON)
-            except Exception:
-                pass
+
+if __name__ == "__main__":
+    RandomScanDevice.run_server()
