@@ -44,18 +44,17 @@ def compute_center_of_mass_and_std(image_2d: np.ndarray) -> COMResult:
     if img.ndim != 2:
         raise ValueError(f"Expected 2D image, got shape={img.shape}")
 
-    w = np.clip(img, 0.0, None)
-    total = float(w.sum())
+    total = float(img.sum())
     if not np.isfinite(total) or total <= 0.0:
         raise ValueError("Total image mass must be positive and finite.")
 
-    h, wdt = w.shape
+    h, wdt = img.shape
     ys = np.arange(h, dtype=np.float64)
     xs = np.arange(wdt, dtype=np.float64)
 
     # Marginals
-    my = w.sum(axis=1)  # length h
-    mx = w.sum(axis=0)  # length wdt
+    my = img.sum(axis=1)  # length h
+    mx = img.sum(axis=0)  # length wdt
 
     com_y = float((my * ys).sum() / total)
     com_x = float((mx * xs).sum() / total)
