@@ -16,8 +16,8 @@ from random_scan_device import RandomScanDevice, path_cost, solve_optimal_scan_r
 class SimulatedMotor(Device):
     """A tiny motor simulator for Tango tests."""
 
-    targetPosition = attribute(dtype=float)
-    position = attribute(dtype=float)
+    targetPosition = attribute(dtype=float, access=tango.AttrWriteType.READ_WRITE)
+    position = attribute(dtype=float, access=tango.AttrWriteType.READ_WRITE)
 
     def init_device(self):
         super().init_device()

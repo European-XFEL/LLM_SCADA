@@ -103,7 +103,7 @@ class RandomScanDevice(Device):
     y_min = device_property(dtype=float)
     y_max = device_property(dtype=float)
 
-    pointCount = attribute(dtype=int)
+    pointCount = attribute(dtype=int, access=tango.AttrWriteType.READ_WRITE)
 
     def init_device(self):
         super().init_device()
@@ -138,10 +138,10 @@ class RandomScanDevice(Device):
         self._point_count = int(value)
 
     def is_start_allowed(self):
-        return self.state() == tango.DevState.ON
+        return self.get_state() == tango.DevState.ON
 
     def is_reset_allowed(self):
-        return self.state() == tango.DevState.FAULT
+        return self.get_state() == tango.DevState.FAULT
 
     @command()
     def reset(self):
@@ -183,7 +183,7 @@ class RandomScanDevice(Device):
 
     def _scan_worker(self) -> None:
         try:
-            self.set_state(tango.DevState.PROCESSING)
+            self.set_state(tango.DevState.RUNNING)
             self.set_status("PROCESSING: generating points and calculating optimal route")
 
             points = self._generate_random_points()
