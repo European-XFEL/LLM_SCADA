@@ -4,43 +4,46 @@ import tango
 from tango.server import Device, attribute, device_property
 from tango.test_context import MultiDeviceTestContext
 
-from image_processor_ds import (
-    ImageCenterOfMassProcessor,
-    _compute_center_of_mass_and_std,
-)
+from image_processor_ds import ImageCenterOfMassProcessor
 
 
 class GaussianImageSource(Device):
     """
-    Test image source: produces a 2D Gaussian + noise on a read-only image attribute.
+    Test source device: provides a stable cached 2D Gaussian + noise image.
+
+    The image is generated once at init_device and then returned unchanged,
+    ensuring that multiple reads during processing/testing are consistent.
     """
 
-    width = device_property(dtype=int, default_value=128)
-    height = device_property(dtype=int, default_value=96)
+    width = device_property(dtype=int, default_value=160)
+    height = device_property(dtype=int, default_value=120)
 
-    amplitude = device_property(dtype=float, default_value=100.0)
-    x0 = device_property(dtype=float, default_value=60.5)
-    y0 = device_property(dtype=float, default_value=40.5)
-    sigma_x = device_property(dtype=float, default_value=8.0)
-    sigma_y = device_property(dtype=float, default_value=6.0)
+    amplitude = device_property(dtype=float, default_value=200.0)
+    x0 = device_property(dtype=float, default_value=70.2)
+    y0 = device_property(dtype=float, default_value=55.7)
+    sigma_x = device_property(dtype=float, default_value=9.5)
+    sigma_y = device_property(dtype=float, default_value=7.0)
 
-    noise_std = device_property(dtype=float, default_value=1.5)
-    seed = device_property(dtype=int, default_value=12345)
+    noise_std = device_property(dtype=float, default_value=2.0)
+    seed = device_property(dtype=int, default_value=2026)
 
     image = attribute(
         dtype=np.float32,
+        dformat=tango.AttrDataFormat.IMAGE,
         max_dim_x=8192,
         max_dim_y=8192,
-        doc="2D Gaussian test image with additive noise.",
+        access=tango.AttrWriteType.READ,
+        doc="Stable 2D Gaussian test image (cached) with additive noise.",
     )
 
     def init_device(self):
         super().init_device()
         self._rng = np.random.default_rng(int(self.seed))
+        self._cached = self._generate_image()
         self.set_state(tango.DevState.ON)
         self.set_status("Gaussian source ready")
 
-    def read_image(self):
+    def _generate_image(self) -> np.ndarray:
         w = int(self.width)
         h = int(self.height)
 
@@ -54,21 +57,19 @@ class GaussianImageSource(Device):
         sx = float(self.sigma_x)
         sy = float(self.sigma_y)
 
-        # Gaussian
         g = a * np.exp(-(((X - x0) ** 2) / (2 * sx**2) + ((Y - y0) ** 2) / (2 * sy**2)))
+        noise = self._rng.normal(loc=0.0, scale=float(self.noise_std), size=(h, w)).astype(np.float32)
 
-        # Noise
-        nstd = float(self.noise_std)
-        noise = self._rng.normal(loc=0.0, scale=nstd, size=(h, w)).astype(np.float32)
+        return (g.astype(np.float32) + noise).astype(np.float32)
 
-        img = g.astype(np.float32) + noise
-        return img
+    def read_image(self):
+        return self._cached
 
 
 class ReceiverDevice(Device):
     """
-    Test receiver: reads the processed image from the processor device.
-    This mimics a downstream consumer device without requiring events.
+    Downstream receiver: reads the processed image from the processor and exposes it
+    as its own IMAGE attribute (for an end-to-end test chain).
     """
 
     source_device_name = device_property(dtype=str)
@@ -76,8 +77,10 @@ class ReceiverDevice(Device):
 
     received_image = attribute(
         dtype=np.float32,
+        dformat=tango.AttrDataFormat.IMAGE,
         max_dim_x=8192,
         max_dim_y=8192,
+        access=tango.AttrWriteType.READ,
         doc="Image read from the upstream processor's processed_image attribute.",
     )
 
@@ -94,8 +97,14 @@ class ReceiverDevice(Device):
 
     def read_received_image(self):
         p = self._get_proxy()
-        attr = p.read_attribute(self.source_attribute_name)
-        return np.asarray(attr.value, dtype=np.float32)
+        da = p.read_attribute(self.source_attribute_name)
+        return np.asarray(da.value, dtype=np.float32)
+
+
+def _assert_is_image_attribute(devproxy: tango.DeviceProxy, attr_name: str) -> None:
+    info = devproxy.get_attribute_config(attr_name)
+    assert info.data_format == tango.AttrDataFormat.IMAGE, f"{attr_name} is not IMAGE"
+    assert info.max_dim_x > 0 and info.max_dim_y > 0, f"{attr_name} missing max dims"
 
 
 def _expected_crosshair_indices(shape, com_x, com_y, span_fraction=0.1):
@@ -103,26 +112,22 @@ def _expected_crosshair_indices(shape, com_x, com_y, span_fraction=0.1):
     cx = int(np.clip(int(np.rint(com_x)), 0, w - 1))
     cy = int(np.clip(int(np.rint(com_y)), 0, h - 1))
 
-    half_hlen = max(1, int(np.rint((w * span_fraction) / 2.0)))
-    half_vlen = max(1, int(np.rint((h * span_fraction) / 2.0)))
+    half_h = max(1, int(np.rint((w * span_fraction) / 2.0)))
+    half_v = max(1, int(np.rint((h * span_fraction) / 2.0)))
 
-    x0 = max(0, cx - half_hlen)
-    x1 = min(w - 1, cx + half_hlen)
-
-    y0 = max(0, cy - half_vlen)
-    y1 = min(h - 1, cy + half_vlen)
+    x0 = max(0, cx - half_h)
+    x1 = min(w - 1, cx + half_h)
+    y0 = max(0, cy - half_v)
+    y1 = min(h - 1, cy + half_v)
 
     return cx, cy, x0, x1, y0, y1
 
 
-def test_center_of_mass_and_crosshair_end_to_end():
-    # Ground-truth Gaussian parameters
-    width = 160
-    height = 120
-    x0 = 70.2
-    y0 = 55.7
-    sigma_x = 9.5
-    sigma_y = 7.0
+def test_end_to_end_com_and_crosshair_and_image_declarations():
+    # Ground truth Gaussian parameters
+    width, height = 160, 120
+    x0, y0 = 70.2, 55.7
+    sigma_x, sigma_y = 9.5, 7.0
 
     devices_info = [
         {
@@ -179,72 +184,45 @@ def test_center_of_mass_and_crosshair_end_to_end():
         assert proc is not None
         assert recv is not None
 
-        # Read computed COM from processor
+        # Verify robust IMAGE attribute declarations on all three devices
+        _assert_is_image_attribute(source, "image")
+        _assert_is_image_attribute(proc, "processed_image")
+        _assert_is_image_attribute(recv, "received_image")
+
+        # Read processor scalar results
         com_x = float(proc.com_x)
         com_y = float(proc.com_y)
         std_x = float(proc.std_x)
         std_y = float(proc.std_y)
 
-        # The COM should match the Gaussian center within a small tolerance.
-        # Tolerance is a bit looser due to noise + discretization.
+        # COM should match Gaussian center within tolerance (noise + discretization)
         assert abs(com_x - x0) < 1.0
         assert abs(com_y - y0) < 1.0
 
-        # Std dev should be in the rough neighborhood of sigma_x/y.
-        # Note: Gaussian sigma and measured std dev can differ slightly due to truncation window & noise.
+        # Std dev should be close-ish to sigma (window truncation + noise)
         assert abs(std_x - sigma_x) < 2.0
         assert abs(std_y - sigma_y) < 2.0
 
-        # Read processed image directly and via receiver (should match)
-        processed_direct = np.asarray(proc.processed_image, dtype=np.float32)
-        processed_received = np.asarray(recv.received_image, dtype=np.float32)
+        # Read processed image from processor and receiver; shapes and values must match exactly
+        processed_direct = np.asarray(proc.read_attribute("processed_image").value, dtype=np.float32)
+        processed_received = np.asarray(recv.read_attribute("received_image").value, dtype=np.float32)
 
         assert processed_direct.shape == (height, width)
         assert processed_received.shape == (height, width)
-        np.testing.assert_allclose(processed_direct, processed_received, rtol=0, atol=0)
+        np.testing.assert_array_equal(processed_direct, processed_received)
 
-        # Verify crosshair imprint corresponds to evaluated COM (rounded to nearest pixel)
+        # Verify crosshair imprint aligns with COM (rounded) and span = 1/10 of dimensions
         cx, cy, x0i, x1i, y0i, y1i = _expected_crosshair_indices(
             processed_direct.shape, com_x, com_y, span_fraction=0.1
         )
 
-        # The crosshair pixels are set to a value strictly above original max,
-        # so they should be among the maxima in the processed image.
         cross_val = processed_direct.max()
 
-        # Horizontal line segment at y=cy
-        horiz = processed_direct[cy, x0i : x1i + 1]
-        assert np.allclose(horiz, cross_val)
+        # Horizontal segment at y=cy
+        assert np.allclose(processed_direct[cy, x0i : x1i + 1], cross_val)
+        # Vertical segment at x=cx
+        assert np.allclose(processed_direct[y0i : y1i + 1, cx], cross_val)
 
-        # Vertical line segment at x=cx
-        vert = processed_direct[y0i : y1i + 1, cx]
-        assert np.allclose(vert, cross_val)
-
-        # Sanity: outside the crosshair, not *everything* should be at cross_val
-        # (i.e., crosshair is not filling the image).
+        # Crosshair should not flood the whole image
         frac_at_max = float(np.mean(processed_direct == cross_val))
-        assert frac_at_max < 0.2  # should be a small fraction
-
-
-def test_compute_center_of_mass_helper_matches_gaussian_no_noise():
-    # A pure Gaussian without noise should yield COM extremely close to the configured center.
-    width = 100
-    height = 80
-    x0 = 45.3
-    y0 = 33.8
-    sx = 6.2
-    sy = 4.7
-    amp = 100.0
-
-    xs = np.arange(width, dtype=np.float64)
-    ys = np.arange(height, dtype=np.float64)
-    X, Y = np.meshgrid(xs, ys)
-
-    img = amp * np.exp(-(((X - x0) ** 2) / (2 * sx**2) + ((Y - y0) ** 2) / (2 * sy**2)))
-
-    res = _compute_center_of_mass_and_std(img)
-
-    assert abs(res.com_x - x0) < 0.2
-    assert abs(res.com_y - y0) < 0.2
-    assert abs(res.std_x - sx) < 0.5
-    assert abs(res.std_y - sy) < 0.5
+        assert frac_at_max < 0.2

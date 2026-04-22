@@ -32,4 +32,8 @@ def test_device():
 
     with MultiDeviceTestContext(devices_info=devices_info) as context:
         proxy = context.get_device("test/device/1")
-        assert proxy is not None```
+        assert proxy is not None
+```
+Correction prompt:
+
+Please improve the implementation to fully match the requirements and PyTango best practices. Keep a single device-server file and a single test file, but make the Tango image attributes correctly declared as 2D image attributes so MultiDeviceTestContext reads work reliably. Ensure the processor reads from a configured upstream device name and attribute name, exposes the processed image and COM/std attributes with PyTango-compatible return types. In the test, keep the Gaussian image source and receiver device, but verify that the source, processor, and receiver all use valid Tango image attribute declarations and that the processed image read by the receiver matches the processor output. Use robust 2D Tango attribute declarations and a reliable end-to-end test structure that works cleanly with MultiDeviceTestContext.
