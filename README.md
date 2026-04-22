@@ -243,7 +243,7 @@ Commits d03722d vs 1d071ae
 - **Lines removed to get running (device)**: 2
 - **Lines added to get running (tests)**: 1
 - **Lines removed to get running (tests)**: 1
-- **Test coverage:** 82%
+- **Test coverage:** 100%
 
 #### Scenario 2
 
@@ -260,19 +260,70 @@ Commits bd169b1 vs 338c379
 - **Lines removed to get running (device)**: 3
 - **Lines added to get running (tests)**: 8
 - **Lines removed to get running (tests)**: 8
-- **Test coverage:** 71%
+- **Test coverage:** 86%
 
 ### Scenario 3
 
-The device worked with a minor modification to the moment calculation. In the original implementation, the center of mass and standard deviations were computed directly from the raw image, which made the result too sensitive to background noise and caused the evaluated center to drift away from the actual Gaussian peak. The calculation was adjusted to estimate the image background from the median, suppress low-level noise, and compute the moments from the remaining signal only. This was enough to make the ImageProcessor behave robustly without changing the overall device structure or test logic.
+The device worked after a few targeted corrections. First, the initial device state handling was fixed so that DeviceImpl.set_state() receives a proper tango.DevState value, using DevState.ON instead of the string "ON".
+The moment-related attributes were also adjusted so they no longer return stale cached values after the first read. Now, each read of com_x, com_y, std_x, and std_y fetches the latest source image and recomputes the values, matching the behavior of processed_image.
+The test setup was corrected as well. MultiDeviceTestContext now defines device properties inside each device entry under "properties", rather than at the outer class level.
 
-Commits 0d18670 vs 99919bc
+Commits 34a589f
+
+- **Model used**: OpenAI 5-mini
+- **Add. Iterations**: 1
+- **Chat log**: tango/ds-generator/image_processing/Chat History_ImgP.pdf
+- **Lines added to get running (device)**: 0
+- **Lines removed to get running (device)**: 0
+- **Lines added to get running (tests)**: 0
+- **Lines removed to get running (tests)**: 0
+- **Test coverage:** 100%
+
+## Results for GPT 5.x
+
+### Tango
+
+#### Scenario 1
+
+Commits 4ef39e3
 
 - **Model used**: OpenAI 5-mini
 - **Add. Iterations**: 0
-- **Chat log**: tango/ds-generator/image_processing/Chat History_ImageProcessor.pdf
-- **Lines added to get running (device)**: 9
-- **Lines removed to get running (device)**: 6
+- **Chat log**: https://chatgpt.com/share/e/69e8c243-5660-800e-a7cc-1af6e3a58399
+- **Lines added to get running (device)**: 0
+- **Lines removed to get running (device)**: 0
 - **Lines added to get running (tests)**: 0
 - **Lines removed to get running (tests)**: 0
 - **Test coverage:** 93%
+
+#### Scenario 2
+
+The device required significant rework: motor names and scan limits became configurable device_property fields instead of hard-coded values, and the path algorithm was replaced — nearest-neighbour + 2-opt was swapped for exact Held-Karp DP, with the route now starting from the current motor position read via _read_motor_position.
+
+The test required matching updates: SimulatedMotor gained a position read/write attribute, motor names were passed as explicit device properties, and initial motor positions were set before start() to exercise the from-current-position logic. The path-quality test was replaced with a brute-force permutation check that verifies true optimality on a small deterministic set.
+
+Commits 1595f42 vs c2aff05
+
+- **Model used**: OpenAI 5.2
+- **Add. Iterations**: 1
+- **Chat log**: https://chatgpt.com/share/e/69e8c528-5310-800e-96af-12fc88e8c23b
+- **Lines added to get running (device)**: 4
+- **Lines removed to get running (device)**: 4
+- **Lines added to get running (tests)**: 2
+- **Lines removed to get running (tests)**: 2
+- **Test coverage:** 93%
+
+### Scenario 3
+
+The device worked with a minor fix to the center-of-mass computation. In the original implementation, pixel intensities were clipped to zero before computing the weighted moments, which introduced a systematic positive bias: background pixels with negative noise were zeroed out while those with positive noise were kept, shifting the evaluated center away from the true Gaussian peak. Removing the clip and computing moments directly from the raw image eliminated this bias and brought the result within the required 1-pixel tolerance. The dformat=tango.AttrDataFormat.IMAGE declaration was also restored on all image attributes to ensure reliable 2D reads in MultiDeviceTestContext. The test was updated to cache the generated Gaussian in init_device so that multiple attribute reads within a single test return identical data, and an _assert_is_image_attribute helper was added to verify the IMAGE format declaration on all three devices.
+
+Commits b714645 vs 7b86717
+
+- **Model used**: OpenAI 5.2
+- **Add. Iterations**: 1
+- **Chat log**: https://chatgpt.com/share/e/69e8c7dc-7ac8-800e-9f5f-84f71539f5ab
+- **Lines added to get running (device)**: 4
+- **Lines removed to get running (device)**: 5
+- **Lines added to get running (tests)**: 0
+- **Lines removed to get running (tests)**: 0
+- **Test coverage:** 72%

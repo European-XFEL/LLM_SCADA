@@ -32,4 +32,13 @@ def test_device():
 
     with MultiDeviceTestContext(devices_info=devices_info) as context:
         proxy = context.get_device("test/device/1")
-        assert proxy is not None```
+        assert proxy is not None
+```
+##Corection Prompt
+Your previous output had issues.
+Issues to correct:
+1. `DeviceImpl.set_state()` must receive a `tango.DevState` value, not a string. If the default state is ON, use `DevState.ON`, not `"ON"`.
+2. The `com_x`, `com_y`, `std_x`, and `std_y` attributes must not return stale cached values after the first read. On every read of these attributes, the server should fetch the latest source image and recompute the values, consistent with `processed_image`.
+3.`tango.test_context.MultiDeviceTestContext` is used correctly: device properties must be placed inside each entry of the `"devices"` list, under `"properties"`, not at the outer class level,
+4.the tests match the current corrected implementation instead of reintroducing earlier mistakes.
+Only fix what is still wrong. Do not rewrite everything from scratch.
